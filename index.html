@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Juego de baile</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef0ff;--fg:#1c1650;--hit:#e0187a;--lane:#d5d9fb}
+@media(prefers-color-scheme:dark){:root{--bg:#17123f;--fg:#f1efff;--hit:#ff4fa3;--lane:#282064}}
+body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:18px system-ui,sans-serif;text-align:center}
+button,input{font:inherit;padding:12px;margin:6px}
+button{background:var(--hit);color:#fff;border:0;border-radius:8px}
+#pista{position:relative;height:70vh;max-width:420px;margin:auto;overflow:hidden;background:var(--lane)}
+#linea{position:absolute;top:80%;width:100%;border-top:6px solid var(--hit)}
+.paso{position:absolute;left:0;width:100%;font-size:80px;line-height:80px;margin-top:-40px}
+#codigo,#marcador{font-size:36px;font-weight:800}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="inicio"><h1>Juego de baile</h1>
+<button id="esPantalla">Esta es la pantalla</button><button id="esControl">Este es mi celular</button></div>
+
+<div id="pantalla" hidden><div>Código: <span id="codigo">…</span></div>
+<div id="marcador">0</div><div id="aviso">Escribe el código en tu celular</div>
+<div id="pista"><div id="linea"></div></div></div>
+
+<div id="control" hidden>
+<p><input id="cod" inputmode="numeric" placeholder="Código" size="6"></p>
+<p><input id="mp3" type="file" accept="audio/*"></p>
+<p><label><input id="inv" type="checkbox"> Invertir direcciones</label></p>
+<button id="empezar">Empezar a bailar</button>
+<p id="estado">Elige una canción. Sostén el celular en vertical, con la pantalla hacia ti.</p></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), PRE='baile-j7q-';
+const FLECHA={arriba:'⬆️',abajo:'⬇️',izq:'⬅️',der:'➡️'};
+
+$('esPantalla').onclick=()=>{
+  $('inicio').hidden=true; $('pantalla').hidden=false;
+  const code=String(Math.floor(1000+Math.random()*9000));
+  const peer=new Peer(PRE+code);
+  let pasos=[], t0=0, ultimo=0, puntos=0;
+  peer.on('open',()=>$('codigo').textContent=code);
+  peer.on('error',e=>$('aviso').textContent='Error de conexión ('+e.type+'). Recarga la página.');
+  peer.on('connection',c=>{
+    $('aviso').textContent='Celular conectado';
+    c.on('data',d=>{
+      if(d.tipo==='mapa'){
+        pasos.forEach(p=>p.el.remove()); puntos=0; $('marcador').textContent=0;
+        pasos=d.pasos.map(p=>{const el=document.createElement('div');el.className='paso';
+          el.textContent=FLECHA[p.dir];el.hidden=true;$('pista').appendChild(el);return{...p,el}});
+      }
+      if(d.tipo==='t'){t0=d.t;ultimo=performance.now();}
+      if(d.tipo==='mov'){
+        const p=pasos.find(p=>!p.hecho&&p.dir===d.dir&&Math.abs(p.t-d.t)<0.35);
+        if(p){p.hecho=true;const bien=Math.abs(p.t-d.t)<0.18;puntos+=bien?100:50;
+          $('aviso').textContent=bien?'¡Perfecto!':'Bien';$('marcador').textContent=puntos;}
+      }
+    });
+  });
+  (function dibujar(){
+    const ahora=t0+Math.min((performance.now()-ultimo)/1000,0.3);
+    for(const p of pasos){
+      const falta=p.t-ahora, ver=!p.hecho&&falta<2.5&&falta>-0.4;
+      p.el.hidden=!ver;
+      if(ver)p.el.style.top=(80-falta/2.5*80)+'%';
+    }
+    requestAnimationFrame(dibujar);
+  })();
+};
+
+async function analizar(archivo,ctx){
+  const audio=await ctx.decodeAudioData(await archivo.arrayBuffer());
+  const off=new OfflineAudioContext(1,audio.length,audio.sampleRate);
+  const src=off.createBufferSource(), filtro=off.createBiquadFilter();
+  src.buffer=audio; filtro.type='lowpass'; filtro.frequency.value=160;
+  src.connect(filtro).connect(off.destination); src.start();
+  const x=(await off.startRendering()).getChannelData(0);
+  const n=Math.floor(audio.sampleRate*0.05), E=[];
+  for(let i=0;i+n<x.length;i+=n){let s=0;for(let j=i;j<i+n;j++)s+=x[j]*x[j];E.push(s/n);}
+  const pasos=[], dirs=Object.keys(FLECHA); let previo=-9, dirAnt='';
+  for(let i=1;i<E.length-1;i++){
+    const v=E.slice(Math.max(0,i-20),i+20), media=v.reduce((a,b)=>a+b)/v.length, t=i*0.05;
+    if(t>3&&t-previo>0.8&&E[i]>media*1.4&&E[i]>E[i-1]&&E[i]>=E[i+1]){
+      const op=dirs.filter(d=>d!==dirAnt); dirAnt=op[Math.floor(Math.random()*op.length)];
+      pasos.push({t,dir:dirAnt}); previo=t;
+    }
+  }
+  return{audio,pasos};
+}
+
+$('esControl').onclick=()=>{
+  $('inicio').hidden=true; $('control').hidden=false;
+  $('inv').checked=/iPhone|iPad/.test(navigator.userAgent);
+};
+
+$('empezar').onclick=async()=>{
+  const archivo=$('mp3').files[0], code=$('cod').value.trim(), decir=m=>$('estado').textContent=m;
+  if(!archivo||!code)return decir('Falta el código o la canción.');
+  const ctx=new (window.AudioContext||window.webkitAudioContext)(); ctx.resume();
+  try{
+    if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){
+      if(await DeviceMotionEvent.requestPermission()!=='granted')return decir('Permite el acceso al movimiento y vuelve a intentar.');
+    }
+    $('empezar').disabled=true; decir('Analizando la canción…');
+    const {audio,pasos}=await analizar(archivo,ctx);
+    const peer=new Peer();
+    peer.on('error',e=>{decir('No se pudo conectar ('+e.type+'). Recarga la página.');});
+    peer.on('open',()=>{
+      const c=peer.connect(PRE+code,{reliable:true});
+      c.on('open',()=>{
+        c.send({tipo:'mapa',pasos});
+        const src=ctx.createBufferSource(); src.buffer=audio; src.connect(ctx.destination);
+        const inicio=ctx.currentTime+1; src.start(inicio);
+        const t=()=>ctx.currentTime-inicio;
+        const reloj=setInterval(()=>c.send({tipo:'t',t:t()}),100);
+        let libre=0;
+        const mover=e=>{
+          const a=e.acceleration, ms=performance.now();
+          if(!a||a.x===null||ms<libre)return;
+          const s=$('inv').checked?-1:1, x=a.x*s, y=a.y*s;
+          if(Math.max(Math.abs(x),Math.abs(y))<7)return;
+          libre=ms+500;
+          const dir=Math.abs(x)>Math.abs(y)?(x>0?'der':'izq'):(y>0?'arriba':'abajo');
+          c.send({tipo:'mov',dir,t:t()}); decir('Movimiento: '+FLECHA[dir]);
+        };
+        addEventListener('devicemotion',mover);
+        src.onended=()=>{clearInterval(reloj);removeEventListener('devicemotion',mover);$('empezar').disabled=false;decir('Fin de la canción.');};
+        decir('¡A bailar! Mira la pantalla.');
+      });
+    });
+  }catch(e){$('empezar').disabled=false;decir('No se pudo leer la canción. Prueba con un MP3.');}
+};
+</script>
+</body>
+</html>
