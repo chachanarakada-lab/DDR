@@ -32,6 +32,8 @@ button:disabled{opacity:.45}
 <button id="esPantalla">Esta es la pantalla</button><button id="esControl">Este es mi celular</button></div>
 
 <div id="pantalla" hidden><div>Código: <span id="codigo">…</span></div>
+<div><progress id="enlaceP" max="100" value="10"></progress></div>
+<p><label><input id="con3d" type="checkbox" checked> Mostrar bailarina 3D</label></p>
 <div id="marcador">0</div><div id="aviso">Escribe el código en tu celular</div>
 <div id="escena"><canvas id="avatar" width="400" height="450"></canvas><div id="pista"><div id="zona"></div><div id="juicio" role="status"></div></div></div></div>
 
@@ -41,6 +43,7 @@ button:disabled{opacity:.45}
 <p><label>Dificultad <select id="nivel" style="font:inherit;padding:8px"><option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label></p>
 <p><label><input id="inv" type="checkbox"> Invertir direcciones</label></p>
 <p><progress id="carga" max="100" value="0" hidden></progress></p>
+<p><progress id="enlaceC" max="100" value="0" hidden></progress></p>
 <button id="empezar" disabled>Empezar a bailar</button>
 <p id="estado">Elige una canción. Sostén el celular en vertical, con la pantalla hacia ti.</p></div>
 
@@ -52,7 +55,14 @@ const $=id=>document.getElementById(id), PRE='baile-j7q-';
 const FLECHA={arriba:'⬆️',abajo:'⬇️',izq:'⬅️',der:'➡️'};
 
 $('esPantalla').onclick=()=>{
-  $('inicio').hidden=true; $('pantalla').hidden=false; crearAvatar();
+  $('inicio').hidden=true; $('pantalla').hidden=false;
+  const casilla=$('con3d'), verAvatar=()=>{
+    $('avatar').hidden=!casilla.checked;
+    if(casilla.checked&&!escena3d){try{crearAvatar();}catch(e){casilla.checked=false;casilla.disabled=true;$('avatar').hidden=true;}}
+  };
+  try{casilla.checked=localStorage.getItem('baile3d')!=='no';}catch(e){}
+  casilla.onchange=()=>{try{localStorage.setItem('baile3d',casilla.checked?'si':'no');}catch(e){}verAvatar();};
+  verAvatar();
   const code=String(Math.floor(1000+Math.random()*9000));
   const peer=new Peer(PRE+code);
   let ventana=0.35, pasos=[], t0=0, ultimo=0, puntos=0;
@@ -64,12 +74,13 @@ $('esPantalla').onclick=()=>{
     pi.className=ok?'bien':'fallo';
     clearTimeout(apagar); apagar=setTimeout(()=>pi.className='',300);
   }
-  peer.on('open',()=>$('codigo').textContent=code);
+  peer.on('open',()=>{$('codigo').textContent=code;$('enlaceP').value=40;});
   peer.on('error',e=>$('aviso').textContent='Error de conexión ('+e.type+'). Recarga la página.');
   peer.on('connection',c=>{
-    $('aviso').textContent='Celular conectado';
+    $('aviso').textContent='Celular conectado, recibiendo canción…';$('enlaceP').value=70;
     c.on('data',d=>{
       if(d.tipo==='mapa'){
+        $('enlaceP').value=100;$('aviso').textContent='¡Listo! A bailar';
         ventana=d.ventana; $('zona').style.height=(ventana*2*32)+'%';
         pasos.forEach(p=>p.el.remove()); puntos=0; $('marcador').textContent=0;
         pasos=d.pasos.map(p=>{const el=document.createElement('div');el.className='paso';
@@ -93,7 +104,7 @@ $('esPantalla').onclick=()=>{
       if(ver)p.el.style.top=(20+falta/2.5*80)+'%';
     }
     const actual=pasos.find(p=>ahora>=p.t-0.05&&ahora<p.t+0.45);
-    animarAvatar(actual?actual.dir:'',ultimo>0&&performance.now()-ultimo<600);
+    if($('con3d').checked)animarAvatar(actual?actual.dir:'',ultimo>0&&performance.now()-ultimo<600);
     requestAnimationFrame(dibujar);
   })();
 };
@@ -142,7 +153,7 @@ $('esControl').onclick=()=>{
   $('inv').checked=/iPhone|iPad/.test(navigator.userAgent);
 };
 
-let ctx, cancion=null, turno=0;
+let ctx, cancion=null, turno=0, peerCel=null;
 $('mp3').onchange=async()=>{
   const archivo=$('mp3').files[0], yo=++turno, barra=$('carga');
   cancion=null; $('empezar').disabled=true;
@@ -169,11 +180,19 @@ $('empezar').onclick=async()=>{
     $('empezar').disabled=true; decir('Conectando…');
     const nivel=NIVELES[$('nivel').value];
     const audio=cancion.audio, pasos=crearPasos(cancion.E,nivel);
-    const peer=new Peer();
-    peer.on('error',e=>{$('empezar').disabled=false;decir('No se pudo conectar ('+e.type+'). Recarga la página.');});
+    const barra=$('enlaceC'), paso=(v,m)=>{barra.hidden=false;barra.value=v;decir(m+' '+v+'%');};
+    if(peerCel)peerCel.destroy();
+    const peer=peerCel=new Peer();
+    paso(25,'Conectando con el servidor…');
+    let espera;
+    const fallar=m=>{clearTimeout(espera);peer.destroy();barra.hidden=true;$('empezar').disabled=false;decir(m);};
+    espera=setTimeout(()=>fallar('La conexión tardó demasiado. Revisa el código e inténtalo otra vez.'),15000);
+    peer.on('error',e=>fallar(e.type==='peer-unavailable'?'No encontré esa pantalla. Revisa el código.':'No se pudo conectar ('+e.type+'). Inténtalo otra vez.'));
     peer.on('open',()=>{
+      paso(60,'Buscando la pantalla…');
       const c=peer.connect(PRE+code,{reliable:true});
       c.on('open',()=>{
+        clearTimeout(espera); paso(90,'Enviando los pasos…');
         c.send({tipo:'mapa',pasos,ventana:nivel.ventana});
         const src=ctx.createBufferSource(); src.buffer=audio; src.connect(ctx.destination);
         const inicio=ctx.currentTime+1; src.start(inicio);
@@ -191,7 +210,7 @@ $('empezar').onclick=async()=>{
         };
         addEventListener('devicemotion',mover);
         src.onended=()=>{clearInterval(reloj);removeEventListener('devicemotion',mover);$('empezar').disabled=false;decir('Fin de la canción.');};
-        decir('¡A bailar! Mira la pantalla.');
+        barra.value=100; decir('¡A bailar! Mira la pantalla.');
       });
     });
   }catch(e){$('empezar').disabled=false;decir('No se pudo empezar. Recarga la página.');}
