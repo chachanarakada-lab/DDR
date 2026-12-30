@@ -11,14 +11,16 @@ body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:18px system
 button,input{font:inherit;padding:12px;margin:6px}
 button{background:var(--hit);color:#fff;border:0;border-radius:8px}
 #pista{position:relative;height:70vh;max-width:420px;margin:auto;overflow:hidden;background:var(--lane)}
-#linea{position:absolute;top:80%;width:100%;border-top:6px solid var(--hit)}
+#zona{position:absolute;top:20%;height:22%;left:15%;width:70%;box-sizing:border-box;transform:translateY(-50%);border:6px solid var(--hit);border-radius:16px}
+progress{width:min(320px,90%);height:18px;accent-color:var(--hit)}
+button:disabled{opacity:.45}
 .paso{position:absolute;left:0;width:100%;font-size:80px;line-height:80px;margin-top:-40px}
 #codigo,#marcador{font-size:36px;font-weight:800}
 [hidden]{display:none!important}
 #escena{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:16px}
 #pista{width:min(420px,100%);margin:0}
 #avatar{width:min(400px,100%);height:auto}
-#juicio{position:absolute;top:35%;width:100%;font-size:42px;font-weight:900;pointer-events:none;opacity:0;text-shadow:0 2px 6px #000;z-index:2}
+#juicio{position:absolute;top:52%;width:100%;font-size:42px;font-weight:900;pointer-events:none;opacity:0;text-shadow:0 2px 6px #000;z-index:2}
 #juicio.ver{animation:salir .6s ease-out}
 @keyframes salir{0%{opacity:1;transform:scale(1.4)}70%{opacity:1;transform:scale(1)}100%{opacity:0}}
 #pista.bien{box-shadow:inset 0 0 0 10px #16c46b}
@@ -31,14 +33,15 @@ button{background:var(--hit);color:#fff;border:0;border-radius:8px}
 
 <div id="pantalla" hidden><div>Código: <span id="codigo">…</span></div>
 <div id="marcador">0</div><div id="aviso">Escribe el código en tu celular</div>
-<div id="escena"><canvas id="avatar" width="400" height="450"></canvas><div id="pista"><div id="linea"></div><div id="juicio" role="status"></div></div></div></div>
+<div id="escena"><canvas id="avatar" width="400" height="450"></canvas><div id="pista"><div id="zona"></div><div id="juicio" role="status"></div></div></div></div>
 
 <div id="control" hidden>
 <p><input id="cod" inputmode="numeric" placeholder="Código" size="6"></p>
 <p><input id="mp3" type="file" accept="audio/*"></p>
 <p><label>Dificultad <select id="nivel" style="font:inherit;padding:8px"><option value="facil">Fácil</option><option value="normal" selected>Normal</option><option value="dificil">Difícil</option></select></label></p>
 <p><label><input id="inv" type="checkbox"> Invertir direcciones</label></p>
-<button id="empezar">Empezar a bailar</button>
+<p><progress id="carga" max="100" value="0" hidden></progress></p>
+<button id="empezar" disabled>Empezar a bailar</button>
 <p id="estado">Elige una canción. Sostén el celular en vertical, con la pantalla hacia ti.</p></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
@@ -67,7 +70,7 @@ $('esPantalla').onclick=()=>{
     $('aviso').textContent='Celular conectado';
     c.on('data',d=>{
       if(d.tipo==='mapa'){
-        ventana=d.ventana;
+        ventana=d.ventana; $('zona').style.height=(ventana*2*32)+'%';
         pasos.forEach(p=>p.el.remove()); puntos=0; $('marcador').textContent=0;
         pasos=d.pasos.map(p=>{const el=document.createElement('div');el.className='paso';
           el.textContent=FLECHA[p.dir];el.hidden=true;$('pista').appendChild(el);return{...p,el}});
@@ -87,7 +90,7 @@ $('esPantalla').onclick=()=>{
       const falta=p.t-ahora, ver=!p.hecho&&falta<2.5&&falta>-0.4;
       p.el.hidden=!ver;
       if(!p.hecho&&!p.fallo&&falta<-0.5){p.fallo=true;juzgar('Fallo',false);}
-      if(ver)p.el.style.top=(80-falta/2.5*80)+'%';
+      if(ver)p.el.style.top=(20+falta/2.5*80)+'%';
     }
     const actual=pasos.find(p=>ahora>=p.t-0.05&&ahora<p.t+0.45);
     animarAvatar(actual?actual.dir:'',ultimo>0&&performance.now()-ultimo<600);
@@ -100,15 +103,29 @@ const NIVELES={facil:{sep:1.3,umbral:1.6,ventana:0.45,pausa:550},
   normal:{sep:0.8,umbral:1.4,ventana:0.35,pausa:500},
   dificil:{sep:0.5,umbral:1.2,ventana:0.27,pausa:320}};
 
-async function analizar(archivo,ctx,nivel){
-  const audio=await ctx.decodeAudioData(await archivo.arrayBuffer());
+const respirar=()=>new Promise(r=>setTimeout(r,30));
+const leer=(archivo,avance)=>new Promise((ok,mal)=>{const r=new FileReader();
+  r.onprogress=e=>avance(e.loaded/e.total*20,'Leyendo');r.onload=()=>ok(r.result);r.onerror=mal;r.readAsArrayBuffer(archivo);});
+
+async function analizar(archivo,ctx,avance){
+  const datos=await leer(archivo,avance);
+  avance(20,'Decodificando'); await respirar();
+  const audio=await ctx.decodeAudioData(datos);
+  avance(50,'Separando los graves'); await respirar();
   const off=new OfflineAudioContext(1,audio.length,audio.sampleRate);
   const src=off.createBufferSource(), filtro=off.createBiquadFilter();
   src.buffer=audio; filtro.type='lowpass'; filtro.frequency.value=160;
   src.connect(filtro).connect(off.destination); src.start();
   const x=(await off.startRendering()).getChannelData(0);
   const n=Math.floor(audio.sampleRate*0.05), E=[];
-  for(let i=0;i+n<x.length;i+=n){let s=0;for(let j=i;j<i+n;j++)s+=x[j]*x[j];E.push(s/n);}
+  for(let i=0;i+n<x.length;i+=n){
+    let s=0;for(let j=i;j<i+n;j++)s+=x[j]*x[j];E.push(s/n);
+    if(E.length%200===0){avance(70+30*i/x.length,'Buscando el ritmo');await respirar();}
+  }
+  return{audio,E};
+}
+
+function crearPasos(E,nivel){
   const pasos=[], dirs=Object.keys(FLECHA); let previo=-9, dirAnt='';
   for(let i=1;i<E.length-1;i++){
     const v=E.slice(Math.max(0,i-20),i+20), media=v.reduce((a,b)=>a+b)/v.length, t=i*0.05;
@@ -117,7 +134,7 @@ async function analizar(archivo,ctx,nivel){
       pasos.push({t,dir:dirAnt}); previo=t;
     }
   }
-  return{audio,pasos};
+  return pasos;
 }
 
 $('esControl').onclick=()=>{
@@ -125,19 +142,35 @@ $('esControl').onclick=()=>{
   $('inv').checked=/iPhone|iPad/.test(navigator.userAgent);
 };
 
+let ctx, cancion=null, turno=0;
+$('mp3').onchange=async()=>{
+  const archivo=$('mp3').files[0], yo=++turno, barra=$('carga');
+  cancion=null; $('empezar').disabled=true;
+  if(!archivo){barra.hidden=true;return;}
+  ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();
+  const avance=(v,texto)=>{if(yo!==turno)return;barra.value=v;$('estado').textContent=texto+'… '+Math.round(v)+'%';};
+  barra.hidden=false; avance(0,'Leyendo');
+  try{
+    const r=await analizar(archivo,ctx,avance);
+    if(yo!==turno)return;
+    cancion=r; barra.value=100; $('empezar').disabled=false;
+    $('estado').textContent='Canción lista. Escribe el código y empieza.';
+  }catch(e){if(yo===turno){barra.hidden=true;$('estado').textContent='No se pudo leer la canción. Prueba con un MP3.';}}
+};
+
 $('empezar').onclick=async()=>{
-  const archivo=$('mp3').files[0], code=$('cod').value.trim(), decir=m=>$('estado').textContent=m;
-  if(!archivo||!code)return decir('Falta el código o la canción.');
-  const ctx=new (window.AudioContext||window.webkitAudioContext)(); ctx.resume();
+  const code=$('cod').value.trim(), decir=m=>$('estado').textContent=m;
+  if(!cancion||!code)return decir('Falta el código o la canción.');
+  ctx.resume();
   try{
     if(typeof DeviceMotionEvent!=='undefined'&&DeviceMotionEvent.requestPermission){
       if(await DeviceMotionEvent.requestPermission()!=='granted')return decir('Permite el acceso al movimiento y vuelve a intentar.');
     }
-    $('empezar').disabled=true; decir('Analizando la canción…');
+    $('empezar').disabled=true; decir('Conectando…');
     const nivel=NIVELES[$('nivel').value];
-    const {audio,pasos}=await analizar(archivo,ctx,nivel);
+    const audio=cancion.audio, pasos=crearPasos(cancion.E,nivel);
     const peer=new Peer();
-    peer.on('error',e=>{decir('No se pudo conectar ('+e.type+'). Recarga la página.');});
+    peer.on('error',e=>{$('empezar').disabled=false;decir('No se pudo conectar ('+e.type+'). Recarga la página.');});
     peer.on('open',()=>{
       const c=peer.connect(PRE+code,{reliable:true});
       c.on('open',()=>{
@@ -161,7 +194,7 @@ $('empezar').onclick=async()=>{
         decir('¡A bailar! Mira la pantalla.');
       });
     });
-  }catch(e){$('empezar').disabled=false;decir('No se pudo leer la canción. Prueba con un MP3.');}
+  }catch(e){$('empezar').disabled=false;decir('No se pudo empezar. Recarga la página.');}
 };
 </script>
 </body>
